@@ -5,8 +5,7 @@ from pydantic import ValidationError
 
 from p1_fc_agent import llm
 from p1_fc_agent.structured import ParseError
-from p1_fc_agent.tools import CalcQuery, WeatherQuery, format_validation_error, run_calculator
-
+from p1_fc_agent.tools import CalcQuery, WeatherQuery, format_validation_error, calculate
 
 def tool_spec(model) -> dict:
     """一张表格变成 API 认的说明书：叫什么、收哪些参数（JSON Schema 由 Pydantic 现生成）"""
@@ -40,7 +39,7 @@ async def decide(question: str, models: list, **options) -> list:
 def run(query) -> str:
     """执行一张填好的表格，返回一段文字。计算器是真的；天气和人口查假账本，查不到就说查不到"""
     if isinstance(query, CalcQuery):
-        return run_calculator(query.expression)
+        return calculate(query.expression)
     if isinstance(query, WeatherQuery):
         temp = {"北京": 12, "上海": 20, "广州": 25}.get(query.city)         # 假天气账本，和 W2 的 get_weather 同一本
         if temp is None:

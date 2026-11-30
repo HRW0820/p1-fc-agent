@@ -1,5 +1,6 @@
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from typing import Literal
+from p1_fc_agent.errors import ToolError
 
 _CALC_CHARS = set("0123456789+-*/(). ")
 
@@ -58,10 +59,19 @@ def format_validation_error(e: ValidationError) -> str:
     return "参数校验失败: " + "; ".join(parts)
 
 
-def run_calculator(expression: str) -> str:
+def calculate(expression: str) -> str:
+    """只管算，出错就抛。给 Agent 循环用：异常由 fc_loop.execute 包成错误消息递回模型"""
+    q = CalcQuery(expression=expression)              # 参数不合法：ValidationError 直接往上冒
     try:
-        q = CalcQuery(expression=expression)
         return str(eval(q.expression))  # 字符集校验后的教学用求值；生产环境应改用 ast
+    except ZeroDivisionError:
+        raise ToolError("division_by_zero", "算式里有除以 0", "算不成。告诉客人 0 不能当除数，不要编一个结果") from None
+
+
+def run_calculator(expression: str) -> str:
+    """给 HTTP 接口用：出错不抛，错误当数据返回（W1 的约定，一个字没变）"""
+    try:
+        return calculate(expression)
     except ValidationError as e:
         return format_validation_error(e)
     except Exception as e:

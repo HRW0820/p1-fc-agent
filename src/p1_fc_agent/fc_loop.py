@@ -2,17 +2,23 @@
 from p1_fc_agent import llm
 from p1_fc_agent.budget import OverBudget
 from p1_fc_agent.calling import ParseError, read_call, run, tool_spec
+from p1_fc_agent.errors import ToolError, error_message
 
 MAX_STEPS = 8                           # 保险丝：最多问模型几轮
 
 
 def execute(call: dict, models: list):
-    """模型递回来的一张卡：填表、执行，回 (工具名, 结果文字)。卡填错了不抛，把原因当结果"""
+    """模型递回来的一张卡：填表、执行，回 (工具名, 结果文字)。卡填错、工具出错都不往外抛，包成错误消息当结果"""
+    name = call["function"]["name"]
     try:
         form = read_call(call, models)
         return form.__class__.__name__, run(form)
-    except ParseError as e:             # 填错了：原因当结果递回去，模型下一轮自己改
-        return call["function"]["name"], str(e)
+    except ParseError as e:             # 卡填错了：错在哪 + 怎么改，递回去让模型下一轮自己改
+        return name, error_message("bad_arguments", str(e), "照参数说明重新填一次；客人话里没有的信息不要填")
+    except ToolError as e:              # 工具自己说干不了：用它给的类别和改法
+        return name, error_message(e.kind, e.message, e.hint)
+    except Exception as e:              # 没想到的异常也不能让循环断掉
+        return name, error_message("tool_crashed", f"{type(e).__name__}: {e}", "换一个参数再试一次；还不行就告诉客人这个工具现在用不了")
 
 async def react_events(question: str, models: list, *, send=llm.post, max_steps: int = MAX_STEPS, temperature: float = 0.0,
                        budget=None):

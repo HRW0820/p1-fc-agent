@@ -10,7 +10,7 @@
 """
 
 import asyncio
-
+import json
 from p1_fc_agent import calling
 from p1_fc_agent import fc_loop
 from p1_fc_agent.tools import CalcQuery, PopulationQuery, WeatherQuery
@@ -70,11 +70,12 @@ def test_execute_runs_a_well_filled_form():
 def test_execute_bad_arguments_become_the_observation():
     name, text = fc_loop.execute(call("WeatherQuery", '{"city": ""}'), TOOLS)
     assert name == "WeatherQuery"
-    assert text.startswith("工具 WeatherQuery 的参数不对")
+    assert json.loads(text)["error"] == "bad_arguments"
 
 
 def test_execute_unknown_tool_becomes_the_observation():
-    assert fc_loop.execute(call("TripQuery", "{}"), TOOLS) == ("TripQuery", "模型调了一个不存在的工具：TripQuery")
+    name, text = fc_loop.execute(call("TripQuery", "{}"), TOOLS)
+    assert name == "TripQuery" and json.loads(text)["message"] == "模型调了一个不存在的工具：TripQuery"
 
 
 # ---------- react_events：循环本体 ----------
@@ -134,7 +135,7 @@ def test_answers_directly_when_no_card_is_returned():
 def test_bad_card_is_fed_back_and_model_recovers():
     fake = FakeSend(("", [call("WeatherQuery", '{"city": ""}', "call_x")]), ("", [SHANGHAI]), (FINAL, []))
     events = collect(fake=fake)
-    assert events[1]["text"].startswith("工具 WeatherQuery 的参数不对")
+    assert json.loads(events[1]["text"])["error"] == "bad_arguments"
     fed_back = fake.payloads[1]["messages"][2]         # 第 3 条：用户、它自己的话、递回去的结果
     assert fed_back == {"role": "tool", "tool_call_id": "call_x", "content": events[1]["text"]}
     assert events[-1]["text"] == FINAL
