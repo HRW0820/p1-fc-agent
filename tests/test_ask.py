@@ -5,6 +5,9 @@ TDD 流程：先跑本文件 → 1 error（cannot import name 'react_events'）
 
 完成标志（计划原文）：/ask 接口：POST 问题 → 流式返回每一步 Thought/Action/Observation（SSE 事件流）。
 
+W4-S4 起 /ask 接的是 FC 循环（讲义 4，这一段由助手备课时改好）：A 段测的还是文本协议的 react_loop，留作对照；
+B 段的替身换成 FC 的 send，一条流 6 条事件，done 多带一本账单。
+
 今天做两样东西（已有的 /health /echo /tools /calculator /stream 都不要动）：
 
 A. src/p1_fc_agent/react_loop.py：把循环改成"边跑边给"
@@ -41,6 +44,45 @@ QUESTION = "北京和上海今天的气温相差多少度？"
 TEST_KEY = "test-key"
 GOOD_HEADERS = {"X-API-Key": TEST_KEY}
 
+USAGE = {"prompt_tokens": 1000, "completion_tokens": 50, "prompt_cache_hit_tokens": 0}
+
+
+def call(name, arguments, id="call_1"):
+    """模型递回来的一次调用，长 API 回执里的样子"""
+    return {"id": id, "type": "function", "function": {"name": name, "arguments": arguments}}
+
+
+BJ = call("WeatherQuery", '{"city": "北京"}', "call_a")
+SH = call("WeatherQuery", '{"city": "上海"}', "call_b")
+
+
+class Scripted:
+    """假的打电话方式（W4-S4 起 /ask 接 FC 循环，替身是 send）：按剧本回放，每条 (模型说的话, tool_calls, 用量)"""
+
+    def __init__(self, *replies, delay=0.0):
+        self.replies, self.count, self.delay = replies, 0, delay
+
+    async def __call__(self, payload):
+        content, calls, usage = self.replies[self.count]
+        self.count += 1
+        if self.delay:
+            await asyncio.sleep(self.delay)
+        return {"choices": [{"finish_reason": "tool_calls" if calls else "stop",
+                             "message": {"role": "assistant", "content": content, "tool_calls": calls}}],
+                "usage": usage}
+
+
+def two_rounds(delay=0.0):
+    """第一轮递两张天气卡，第二轮回答"""
+    return Scripted(("", [BJ, SH], USAGE), ("北京和上海今天的气温相差 8 度。", [], USAGE), delay=delay)
+
+
+async def replay(payload):
+    """回一条"还要查北京"的回执：保险丝测试用。send 要能 await，所以是 async"""
+    return {"choices": [{"finish_reason": "tool_calls",
+                         "message": {"role": "assistant", "content": "", "tool_calls": [BJ]}}],
+            "usage": USAGE}
+
 
 @pytest.fixture(autouse=True)
 def fixed_api_key(monkeypatch):
@@ -49,6 +91,14 @@ def fixed_api_key(monkeypatch):
 @pytest.fixture
 def client():
     return TestClient(app)
+
+
+@pytest.fixture(autouse=True)
+def scripted_model(monkeypatch):
+    """/ask 默认打真电话。测试里把它换成按剧本回放的假模型"""
+    import p1_fc_agent.app as api
+
+    monkeypatch.setattr(api, "call_model", two_rounds())
 
 
 def parse_events(text: str) -> list[dict]:
@@ -116,7 +166,7 @@ def test_ask_stream_is_progressive(client):
     assert stamps[-1] - stamps[0] >= 0.25
 
 
-# ---------- B. /ask 的协议 ----------
+# ---------- B. /ask 的协议（W4-S4 起 /ask 接 FC 循环：两轮 6 条事件，done 多带一本账） ----------
 
 def test_ask_headers(client):
     r = client.post("/ask", json={"question": QUESTION}, headers=GOOD_HEADERS)
@@ -127,17 +177,16 @@ def test_ask_headers(client):
 
 def test_ask_event_sequence(client):
     events = parse_events(client.post("/ask", json={"question": QUESTION}, headers=GOOD_HEADERS).text)
-    assert [e["type"] for e in events] == [
-        "step", "observation", "step", "observation",
-        "step", "observation", "step", "final", "done",
-    ]
-    assert events[-1] == {"type": "done"}
+    assert [e["type"] for e in events] == ["step", "observation", "observation", "step", "final", "done"]
+    assert events[-1]["type"] == "done" and events[-1]["bill"]["calls"] == 2
 
 
 def test_ask_events_match_loop(client):
-    """线上推的每一条，和循环内部记的逐条相等"""
+    """线上推的每一条，和 FC 循环内部记的逐条相等"""
+    import p1_fc_agent.app as api
+    from p1_fc_agent import fc_loop
     events = parse_events(client.post("/ask", json={"question": QUESTION}, headers=GOOD_HEADERS).text)
-    assert events[:-1] == asyncio.run(run_react(QUESTION)).events
+    assert events[:-1] == drain(fc_loop.react_events(QUESTION, api.FC_TOOLS, send=two_rounds()))
     assert events[-2]["text"] == "北京和上海今天的气温相差 8 度。"
 
 
@@ -150,12 +199,26 @@ def test_ask_rejects_bad_request(client):
     assert missing.status_code == 422
 
 
+def test_ask_stream_is_progressive(client, monkeypatch):
+    """流式的灵魂：事件要一条条到，不能攒成一坨。
+    假模型每通电话睡 0.1 秒：共 6 条，第 1 条 0.1 秒就到，第 2 通电话 0.2 秒才回"""
+    import p1_fc_agent.app as api
+    monkeypatch.setattr(api, "call_model", two_rounds(delay=0.1))
+    stamps = []
+    t0 = time.perf_counter()
+    with client.stream("POST", "/ask", json={"question": QUESTION}, headers=GOOD_HEADERS) as r:
+        for line in r.iter_lines():
+            if line.startswith("data: "):
+                stamps.append(time.perf_counter() - t0)
+    assert len(stamps) == 6
+    assert stamps[0] < 0.25
+    assert stamps[-1] - stamps[0] >= 0.08
+
+
 def test_ask_fuse_still_ends_with_done():
-    """保险丝烧了（大脑一直不收工）：流里没有 final，但必须有 done 收尾，否则前端不知道结束了"""
-    from p1_fc_agent.app import ask_stream     # 第 4 步才出生，放函数里 import，免得整文件收集阶段就报 error
+    """保险丝烧了（模型一直递卡）：流里最后是一条 [强制终止] 的 final，后面必须有 done 收尾"""
+    from p1_fc_agent.app import ask_stream     # W4-S4 以前出生的，放函数里 import 和以前保持一致
 
-    async def never_stop(scratchpad):
-        return "Thought: 我要一直查\nAction: get_weather[北京]"
-
-    events = parse_events("".join(drain(ask_stream(QUESTION, brain=never_stop))))
-    assert [e["type"] for e in events] == ["step", "observation"] * 8 + ["done"]
+    events = parse_events("".join(drain(ask_stream(QUESTION, brain=replay))))
+    assert [e["type"] for e in events] == ["step", "observation"] * 8 + ["final", "done"]
+    assert events[-2]["text"].startswith("[强制终止]")

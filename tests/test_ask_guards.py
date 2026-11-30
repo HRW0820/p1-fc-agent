@@ -10,6 +10,8 @@ W2 的 /ask 是按"假大脑永远不出错"写的，留下三笔账：
   ③ P012（大脑里写 time.sleep）当时 73 条测试全绿，没有一条抓得住
 
 今天只改 src/p1_fc_agent/app.py 和 README.md，再给 tests/test_ask.py 补请求头。
+
+W4-S4 起 /ask 接的是 FC 循环：这里的替身换成 FC 的 send，第一轮递两张卡，所以事件条数变了（助手备课时改好）。
 react_loop.py 不动（只补一个文件末尾的换行）；讲义 1 的 llm.py 也只补换行。
 
 A. 上锁：没有 key 的人，连流都开不了（3 条）
@@ -42,12 +44,50 @@ import pytest
 from fastapi.testclient import TestClient
 
 from p1_fc_agent.app import app, ask_stream
-from p1_fc_agent.react_loop import mock_llm
 
 QUESTION = "北京和上海今天的气温相差多少度？"
 TEST_KEY = "test-key"
 GOOD_HEADERS = {"X-API-Key": TEST_KEY}
 BAD_HEADERS = {"X-API-Key": "wrong-key"}
+
+USAGE = {"prompt_tokens": 1000, "completion_tokens": 50, "prompt_cache_hit_tokens": 0}
+
+
+def call(name, arguments, id="call_1"):
+    """模型递回来的一次调用，长 API 回执里的样子"""
+    return {"id": id, "type": "function", "function": {"name": name, "arguments": arguments}}
+
+
+BJ = call("WeatherQuery", '{"city": "北京"}', "call_a")
+SH = call("WeatherQuery", '{"city": "上海"}', "call_b")
+
+
+class Scripted:
+    """假的打电话方式（W4-S4 起 /ask 接 FC 循环，替身是 send）：按剧本回放，每条 (模型说的话, tool_calls, 用量)"""
+
+    def __init__(self, *replies, delay=0.0):
+        self.replies, self.count, self.delay = replies, 0, delay
+
+    async def __call__(self, payload):
+        content, calls, usage = self.replies[self.count]
+        self.count += 1
+        if self.delay:
+            await asyncio.sleep(self.delay)
+        return {"choices": [{"finish_reason": "tool_calls" if calls else "stop",
+                             "message": {"role": "assistant", "content": content, "tool_calls": calls}}],
+                "usage": usage}
+
+
+def two_rounds(delay=0.0):
+    """第一轮递两张天气卡，第二轮回答"""
+    return Scripted(("", [BJ, SH], USAGE), ("北京和上海今天的气温相差 8 度。", [], USAGE), delay=delay)
+
+
+async def replay(payload):
+    """回一条"还要查北京"的回执：保险丝测试用。send 要能 await，所以是 async"""
+    return {"choices": [{"finish_reason": "tool_calls",
+                         "message": {"role": "assistant", "content": "", "tool_calls": [BJ]}}],
+            "usage": USAGE}
 
 
 @pytest.fixture
@@ -57,8 +97,12 @@ def client():
 
 @pytest.fixture(autouse=True)
 def fixed_api_key(monkeypatch):
-    """测试环境把 key 固定成 TEST_KEY，不依赖"没设环境变量就用 dev-key"这个默认值"""
+    """测试环境把 key 固定成 TEST_KEY，不依赖"没设环境变量就用 dev-key"这个默认值；
+    默认模型换成每通电话睡 0.1 秒的假模型，不许打真电话"""
+    import p1_fc_agent.app as api
+
     monkeypatch.setenv("P1_API_KEY", TEST_KEY)
+    monkeypatch.setattr(api, "call_model", two_rounds(delay=0.1))
 
 
 def parse_events(text: str) -> list[dict]:
@@ -77,11 +121,15 @@ def drain(agen) -> list:
     return asyncio.run(consume())
 
 
-async def broken_brain(scratchpad: str) -> str:
-    """第 2 次开口时断线。异常原文里故意放了不能给客人看的东西"""
-    if scratchpad.count("Observation:") >= 1:
-        raise RuntimeError("内部细节：模型接口返回 502，密钥是 sk-不能给客人看")
-    return await mock_llm(scratchpad)
+def broken_model():
+    """一座第 2 次打电话时断线的假模型。异常原文里故意放了不能给客人看的东西。每次调用现建一个，次数不累加"""
+    model = two_rounds()
+
+    async def brain(payload) -> dict:
+        if model.count >= 1:
+            raise RuntimeError("内部细节：模型接口返回 502，密钥是 sk-不能给客人看")
+        return await model(payload)
+    return brain
 
 
 # ---------- A. 上锁 ----------
@@ -108,15 +156,15 @@ def test_ask_key_checked_before_body(client):
 # ---------- B. 流到一半出错 ----------
 
 def test_ask_stream_emits_error_then_done():
-    """第 2 步大脑断线：前两条不收回，补一条 error，最后照旧有 done 收尾"""
-    events = parse_events("".join(drain(ask_stream(QUESTION, brain=broken_brain))))
-    assert [e["type"] for e in events] == ["step", "observation", "error", "done"]
-    assert events[1]["text"] == "12"
+    """第 2 通电话断线：第一轮的三条不收回，补一条 error，最后照旧有 done 收尾"""
+    events = parse_events("".join(drain(ask_stream(QUESTION, brain=broken_model()))))
+    assert [e["type"] for e in events] == ["step", "observation", "observation", "error", "done"]
+    assert events[1]["text"] == "北京今天晴，12°C"
 
 
 def test_error_event_hides_details():
     """客人听到的是一句固定的话，异常原文一个字都不能漏到流里"""
-    events = parse_events("".join(drain(ask_stream(QUESTION, brain=broken_brain))))
+    events = parse_events("".join(drain(ask_stream(QUESTION, brain=broken_model()))))
     error = events[-2]
     assert set(error) == {"type", "message"}
     assert "502" not in error["message"]
@@ -126,10 +174,12 @@ def test_error_event_hides_details():
 def test_cancel_is_not_converted_to_error():
     """客户端中途走了（CancelledError）：不许包装成 error 事件，必须原样传回去。
     把 except Exception 写成 except BaseException，这一条会红"""
-    async def cancelled_brain(scratchpad: str) -> str:
-        if scratchpad:
+    model = two_rounds()
+
+    async def cancelled_brain(payload) -> dict:
+        if model.count >= 1:
             raise asyncio.CancelledError
-        return await mock_llm(scratchpad)
+        return await model(payload)
 
     with pytest.raises(asyncio.CancelledError):
         drain(ask_stream(QUESTION, brain=cancelled_brain))
@@ -138,8 +188,8 @@ def test_cancel_is_not_converted_to_error():
 # ---------- C. 并发回归（P012） ----------
 
 def test_five_guests_do_not_queue():
-    """5 位客人同时问：总耗时和 1 位差不多（约 0.36 秒）。
-    谁在大脑里写了同步的 time.sleep（P012），5 × 4 × 0.05 秒的等待就变成排队，1 秒以上"""
+    """5 位客人同时问：总耗时和 1 位差不多（2 通电话 × 0.1 秒）。
+    谁在打电话的地方写了同步的 time.sleep（P012），5 × 2 × 0.1 秒的等待就变成排队，1 秒以上"""
     async def five():
         async def one():
             async for _ in ask_stream(QUESTION):

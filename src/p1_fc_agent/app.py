@@ -11,7 +11,8 @@ from fastapi.responses import StreamingResponse
 from p1_fc_agent.sse import sse, token_stream
 from p1_fc_agent.react_loop import react_events, mock_llm
 import logging
-
+from p1_fc_agent import fc_loop, llm
+from p1_fc_agent.budget import Budget, DEFAULT_LIMIT
 
 app = FastAPI(title="demo")
 logging.basicConfig(level=logging.INFO)                           # 给日志装一个"写到终端"的出口
@@ -116,16 +117,21 @@ class AskRequest(BaseModel):
         if not v.strip():
             raise ValueError("question 不能是空白")
         return v
-    
-async def ask_stream(question: str, *, brain=mock_llm):
-    """把循环的每一条事件包成一条 SSE。brain 可以换：W3 换真模型只改这里"""
+
+FC_TOOLS = [WeatherQuery, PopulationQuery, CalcQuery]     # /ask 的工具箱：W4 重写过的三张表格，模型看到的就是它们的说明书
+call_model = llm.post                                    # 怎么打电话：默认真模型；测试把它换成按剧本回放的假模型
+
+
+async def ask_stream(question: str, *, brain=None, budget=None):
+    """把 FC 循环的每一条事件包成一条 SSE。brain 可以换：测试递一个假的打电话方式；不递就打真模型"""
+    budget = budget or Budget(DEFAULT_LIMIT)                 # 每条流一本新账：客人的账各记各的，上限 0.01 元
     try:
-        async for event in react_events(question, brain=brain):     # 边跑边拿
+        async for event in fc_loop.react_events(question, FC_TOOLS, send=brain or call_model, budget=budget):   # 边跑边拿
             yield sse(event)                                          # 包好，递到传送带上
     except Exception:                                                 # 流中途出错：客人要听到一句话
         logger.exception("/ask 的流中断了")                           # 经过和 traceback 进日志，不给客人
         yield sse({"type": "error", "message": "输出中断，请重试"})
-    yield sse({"type": "done"})                                      # 收尾：出了错也要有 done
+    yield sse({"type": "done", "bill": budget.report()})            # 收尾：出了错也要有 done，而且要把账单给客人
 
 @app.post("/ask")
 async def ask(req: AskRequest, _: None = Depends(require_api_key)):
