@@ -5,7 +5,7 @@
 ## 目标（M1 验收形态）
 
 - 裸调 OpenAI 兼容 API + 原生 Function Calling（tool_calls）
-- FastAPI 服务壳，`/ask` 接口 SSE 流式返回每步 Thought/Action/Observation
+- FastAPI 服务壳，`/ask` 接口 SSE 流式返回每一步（模型的话、工具结果、最终答案），每条流一本成本账
 - 3 个工具（天气/计算器/人口），支持并行工具调用
 - 工具失败 → 错误转 Observation → 模型自纠错
 - 单会话 token 成本上限（保险丝）
@@ -46,7 +46,7 @@ uv run uvicorn p1_fc_agent.app:app --port 8000
 curl -N -X POST http://127.0.0.1:8000/ask -H "X-API-Key: dev-key" -H "Content-Type: application/json" -d '{"question":"北京和上海今天的气温相差多少度？"}'
 ```
 
-Agent 每走一步，就推一条 SSE 事件：`step`（Thought + Action）、`observation`（工具结果）、`final`（最终答案）。中途出错会推一条 `error`，最后一条 `done` 表示流结束。
+`/ask` 接的是 FC 版循环，打的是真模型。每一轮推一条 `step`（模型这一轮说的话，递了卡时通常是空的），一轮里的几张卡同时执行、每张推一条 `observation`（带 `tool` 名和工具结果），最后是 `final`（最终答案）和 `done`（带这一条流的账单 `bill`：电话次数、token、花了多少元）。中途出错会推一条 `error`，`done` 照旧有。
 
 ## 接口一览
 
@@ -57,7 +57,7 @@ Agent 每走一步，就推一条 SSE 事件：`step`（Thought + Action）、`o
 | GET | /tools/{tool_name} | 查工具的参数 Schema（W2-S2） |
 | POST | /calculator | 四则运算，需要请求头 `X-API-Key`（W2-S2） |
 | POST | /stream | 把一段文字逐字推流（W2-S3） |
-| POST | /ask | ReAct Agent：流式返回每一步 Thought/Action/Observation（W2 周末），需要请求头 X-API-Key（W3）。 |
+| POST | /ask | FC 版 Agent：真模型 + 三个工具 + 并行调用 + 成本上限，流式返回每一步（W2 周末起，W4-S4 接上 FC 循环），需要请求头 X-API-Key（W3）。 |
 
 ## 真模型调用（W3）
 
@@ -71,7 +71,7 @@ Agent 每走一步，就推一条 SSE 事件：`step`（Thought + Action）、`o
 
 `errors.py` 是工具出错时的统一出口：`error_message(kind, message, hint)` 把「哪一类错、错在哪、怎么改」写成一段 JSON。`fc_loop.execute` 接住三种错，都当工具结果递回给模型，循环不断：卡填错是 `bad_arguments`，工具自己抛的 `ToolError` 带着它写的类别和改法，剩下的异常归 `tool_crashed`。计算器拆成了两半：`tools.calculate` 出错就抛（给循环用），`run_calculator` 出错不抛（给 HTTP 接口用）。
 
-`budget.py` 是单次会话的账本：`Budget(limit_yuan=…)` 每打完一次电话 `charge(usage)` 记一笔（次数、输入输出 token、花了多少元），`report()` 出账单；累计超过上限时 `charge` 抛 `OverBudget`。`fc_loop.react_events` 接了账本以后，钱超了就不再打下一次电话：模型这次还要用工具就停，用账单代替答案；这次已经给出答案就照常交付。上限是打完电话才检查的，所以最多会超一次电话的钱。单价默认是空闲时段的，高峰时段要传翻倍的 `price`。
+`budget.py` 是单次会话的账本：`Budget(limit_yuan=…)` 每打完一次电话 `charge(usage)` 记一笔（次数、输入输出 token、花了多少元），`report()` 出账单；累计超过上限时 `charge` 抛 `OverBudget`。`fc_loop.react_events` 接了账本以后，钱超了就不再打下一次电话：模型这次还要用工具就停，用账单代替答案；这次已经给出答案就照常交付。上限是打完电话才检查的，所以最多会超一次电话的钱。单价默认是空闲时段的，高峰时段要传翻倍的 `price`。`/ask` 每条流建一本新账，上限默认 0.01 元，账单跟着 `done` 事件推给客人。
 
 `experiments/w3_compare.py` 是 W3 的对照实验脚本：同一个问题分别跑文本协议（`react_loop` + 真模型大脑）和 Function Calling（`fc_loop`），各跑 10 遍，比 `temperature=0` 和 `0.7`。真调模型，结果在同目录的三个 `w3_compare_results*.json` 里，报告见《W3-对照实验报告.md》。
 
