@@ -63,11 +63,11 @@ Agent 每走一步，就推一条 SSE 事件：`step`（Thought + Action）、`o
 
 `src/p1_fc_agent/llm.py` 是调 DeepSeek 的最小封装：`load_api_key()` 读 key，`chat(messages)` 发一段对话并返回 `(回复, 用量, finish_reason, tool_calls)`，`cost(usage)` 按空闲时段单价算出这次调用花了多少元。单价来自 DeepSeek 官方价格页，高峰时段（工作日 9-12 点、14-18 点）是两倍。
 
-`calling.py` 是 Function Calling 的核心：`tool_spec` 把表格写成说明书，`decide` 让模型挑表，`ask` 走完一轮（挑表 → 执行 → 回传 → 总结）。
+`calling.py` 是 Function Calling 的核心：`tool_spec` 把表格写成说明书，`decide` 让模型挑表，`ask` 走完一轮（挑表 → 执行 → 回传 → 总结）。`run_io` 是同一个账本的异步版本：先 `await asyncio.sleep(latency)` 再查，给 Agent 循环用（默认 0 秒，演示并行时传 0.3）。
 
 `tools.py` 的三张表格就是模型看到的工具说明书：类文档字符串是工具描述，`Field(description=…)` 是每个参数的说明；`WeatherQuery` 和 `PopulationQuery` 共用表头 `CityForm`，`unit` 是可选的枚举（`celsius` / `fahrenheit`）；`calling.run` 查的是假账本（天气、人口），查不到回「未知城市」。
 
-`fc_loop.py` 是 FC 版 ReAct 循环：`execute` 执行一张卡，`react_events` 一轮一轮问模型、把它递的每张卡执行完再递回去，`run_react` 只要最后那句回答。`react_events` 还收一个 `temperature`（默认 0.0）和一个 `budget`（可以不传）。
+`fc_loop.py` 是 FC 版 ReAct 循环：`execute` 执行一张卡，`react_events` 一轮一轮问模型、把它一轮递的几张卡用 `asyncio.gather` 同时执行完、按递卡顺序递回去，`run_react` 只要最后那句回答。`react_events` 还收 `temperature`（默认 0.0）、`budget`（可以不传）和 `latency`（每张卡执行前假装等几秒，默认 0.0）。
 
 `errors.py` 是工具出错时的统一出口：`error_message(kind, message, hint)` 把「哪一类错、错在哪、怎么改」写成一段 JSON。`fc_loop.execute` 接住三种错，都当工具结果递回给模型，循环不断：卡填错是 `bad_arguments`，工具自己抛的 `ToolError` 带着它写的类别和改法，剩下的异常归 `tool_crashed`。计算器拆成了两半：`tools.calculate` 出错就抛（给循环用），`run_calculator` 出错不抛（给 HTTP 接口用）。
 
