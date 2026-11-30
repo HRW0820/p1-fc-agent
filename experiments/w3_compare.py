@@ -120,12 +120,12 @@ async def run_fc(temperature: float) -> dict:
     fails = []
     real_execute = fc_loop.execute
 
-    def spy(call, models):                                # 卡填错了不抛，所以在这里拦一道，只为数数
+    async def spy(call, models, latency=0):                            # 卡填错了不抛，所以在这里拦一道，只为数数
         try:
             read_call(call, models)
         except ParseError as e:
             fails.append(str(e))
-        return real_execute(call, models)
+        return await real_execute(call, models, latency)
 
     fc_loop.execute = spy
     try:

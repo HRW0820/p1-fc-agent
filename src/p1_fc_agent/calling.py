@@ -1,6 +1,6 @@
 """Function Calling：把几张表格写成说明书递给模型，让它自己挑一张填"""
 import json
-
+import asyncio
 from pydantic import ValidationError
 
 from p1_fc_agent import llm
@@ -63,3 +63,8 @@ async def ask(question: str, models: list, **options) -> str:
         messages.append({"role": "tool", "tool_call_id": call["id"], "content": run(form)})
     text, _, _, _ = await llm.chat(messages, **options)   # 第二次不带 tools：这次只要它总结
     return text
+
+async def run_io(query, latency: float = 0.0) -> str:
+    """给 Agent 循环用：账本还是 run 那一本，只是先等 latency 秒，装成一次网络请求"""
+    await asyncio.sleep(latency)             # 等的时候让出控制权：同一轮里别的卡趁这段时间开工
+    return run(query)

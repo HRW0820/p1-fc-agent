@@ -99,7 +99,7 @@ def test_calculate_does_not_swallow_validation_errors():
 # ---------- fc_loop.execute：三种错，三种都不抛 ----------
 
 def test_execute_bad_arguments_come_back_as_an_error_message():
-    name, text = fc_loop.execute(call("WeatherQuery", '{"city": ""}'), TOOLS)
+    name, text = asyncio.run(fc_loop.execute(call("WeatherQuery", '{"city": ""}'), TOOLS))
     assert name == "WeatherQuery"
     assert unpack(text)["error"] == "bad_arguments"
     assert "城市名不能为空白" in text          # 错在哪
@@ -107,7 +107,7 @@ def test_execute_bad_arguments_come_back_as_an_error_message():
 
 
 def test_execute_tool_error_keeps_its_own_kind_and_hint():
-    name, text = fc_loop.execute(call("CalcQuery", '{"expression": "5/0"}'), TOOLS)
+    name, text = asyncio.run(fc_loop.execute(call("CalcQuery", '{"expression": "5/0"}'), TOOLS))
     assert name == "CalcQuery"
     assert unpack(text) == {"error": "division_by_zero", "message": "算式里有除以 0",
                             "hint": "算不成。告诉客人 0 不能当除数，不要编一个结果"}
@@ -115,7 +115,7 @@ def test_execute_tool_error_keeps_its_own_kind_and_hint():
 
 def test_execute_unexpected_crash_is_caught_too():
     card = call("TripQuery", '{"origin": "北京", "destination": "上海", "date_range": {"start": "11-30", "end": "11-30"}}')
-    name, text = fc_loop.execute(card, TOOLS + [TripQuery])     # 过得了安检，但 calling.run 不认这张表
+    name, text = asyncio.run(fc_loop.execute(card, TOOLS + [TripQuery]))     # 过得了安检，但 calling.run 不认这张表
     assert name == "TripQuery"
     assert unpack(text)["error"] == "tool_crashed"
     assert unpack(text)["message"].startswith("AttributeError")

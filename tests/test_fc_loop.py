@@ -64,17 +64,17 @@ def collect(question=QUESTION, fake=None, **options):
 # ---------- execute：一张卡 ----------
 
 def test_execute_runs_a_well_filled_form():
-    assert fc_loop.execute(DIFF, TOOLS) == ("CalcQuery", "8")
+    assert asyncio.run(fc_loop.execute(DIFF, TOOLS)) == ("CalcQuery", "8")
 
 
 def test_execute_bad_arguments_become_the_observation():
-    name, text = fc_loop.execute(call("WeatherQuery", '{"city": ""}'), TOOLS)
+    name, text = asyncio.run(fc_loop.execute(call("WeatherQuery", '{"city": ""}'), TOOLS))
     assert name == "WeatherQuery"
     assert json.loads(text)["error"] == "bad_arguments"
 
 
 def test_execute_unknown_tool_becomes_the_observation():
-    name, text = fc_loop.execute(call("TripQuery", "{}"), TOOLS)
+    name, text = asyncio.run(fc_loop.execute(call("TripQuery", "{}"), TOOLS))
     assert name == "TripQuery" and json.loads(text)["message"] == "模型调了一个不存在的工具：TripQuery"
 
 
