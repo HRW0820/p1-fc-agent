@@ -163,3 +163,10 @@
 - **根因**：探针自己先 `await asyncio.sleep(0)` 让出控制权，然后才调真的 `run_io`。三张卡的探针都先跑到了 `sleep(0)`，`peak` 记成 3，和 `run_io` 里面睡的是什么觉没关系。探针把被测的那一步（真的等待）跳过去了，量到的是探针自己的行为
 - **修复**：探针改成 `result = await real(query, latency)`，先记 `in_flight`，真的等 `run_io` 跑完再减。改完再量，`time.sleep` 那条红 2 条，E 行多了 `assert 1 == 3`；规格和路标都没变（第 0 步还是 `9 failed, 159 passed`）。没有测试看得住"探针有没有穿过真实路径"，只能靠量写错现场时核对"红的是不是你以为的那条"
 - **教训**：①**写错现场红得太少、或者红的不是你以为的那条，先怀疑测试**，别急着记成"测试很灵敏" ②替身（spy / stub）要穿过被测的路径再记数，别把被测的那一步跳过去 ③计时测试看"结果对不对"，并发探针看"过程对不对"，两个都要有，这次是计时那条先报的警
+
+## P024 · 2026-11-30 · 旧测试的替身换了协议，忘了 FC 的 `send` 是协程：`TypeError: object dict can't be used in 'await' expression`
+
+- **现象**：W4-S4 备课，按新规矩把 `tests/test_ask.py` 里绑在 `mock_llm` 上的四条测试改成 FC 的 `send`。保险丝那条（`test_ask_fuse_still_ends_with_done`）写了个 `def replay(payload)` 回一条「还要查北京」的回执，跑全量：`2 failed, 175 passed`，一条是它（另一条是新规格自己的夹具问题，顺手改了），它那条流里只有 `error`、`done` 两条，服务端日志 `TypeError: object dict can't be used in 'await' expression`
+- **根因**：文本协议的 `brain` 是普通函数，`mock_llm` 前面有 `async` 只是为了 `await asyncio.sleep`；FC 循环里 `llm.chat` 拿到 `send` 以后是 `await send(payload)`，不管它是谁。`replay` 是同步的，回的是 dict，`await` 一个 dict 就炸。同一份规格里另外两个替身 `two_rounds()`、`broken_model()` 都记得写 `async def`，就这一个漏了——因为它最短，看着像「回个常量」
+- **修复**：`async def replay(payload)`，别的不动；另一条给规格的 `test_default_model_…` 加一句 `monkeypatch.undo()`。两处改完 `177 passed`。没有测试能「提前」抓住替身的形状：替身错了，红的是用它的测试，现象（流里只有 error）和实现写错一模一样，要看服务端日志里的异常类型才分得清
+- **教训**：①**换协议的时候，替身的形状是新协议定的**：`send` 必须 `await` 得动，写替身先抄一个现成的（`test_budget.py` 的 `CostedSend`）再改剧本 ②「流里只有 `error`、`done`」不等于实现错，先看日志里的 `TypeError` 是谁 ③越短的替身越容易漏 `async`，因为它不像在「等」什么
