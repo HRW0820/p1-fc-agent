@@ -124,7 +124,7 @@ call_model = llm.post                                    # 怎么打电话：默
 
 async def ask_stream(question: str, *, brain=None, budget=None):
     """把 FC 循环的每一条事件包成一条 SSE。brain 可以换：测试递一个假的打电话方式；不递就打真模型"""
-    budget = budget or Budget(DEFAULT_LIMIT)                 # 每条流一本新账：客人的账各记各的，上限 0.01 元
+    budget = budget or Budget(DEFAULT_LIMIT, price=llm.price_at())   # 每条流一本新账：客人进门时看一眼钟，取此刻的价目表
     try:
         async for event in fc_loop.react_events(question, FC_TOOLS, send=brain or call_model, budget=budget):   # 边跑边拿
             yield sse(event)                                          # 包好，递到传送带上

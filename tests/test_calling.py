@@ -60,9 +60,13 @@ def test_chat_returns_tool_calls():
 
 
 def test_tool_spec_has_name_description_and_schema():
+    schema = WeatherQuery.model_json_schema()
+    for noisy in (schema, *schema["properties"].values()):      # W4-S5：标题不递给模型，其余和 Pydantic 现生成的一样
+        noisy.pop("title", None)
+    schema.pop("description", None)                             # 工具描述只在 function.description 里递一遍
     spec = calling.tool_spec(WeatherQuery)
     assert spec == {"type": "function", "function": {"name": "WeatherQuery", "description": WeatherQuery.__doc__,
-                                                     "parameters": WeatherQuery.model_json_schema()}}
+                                                     "parameters": schema}}
 
 
 def test_read_call_returns_filled_form():

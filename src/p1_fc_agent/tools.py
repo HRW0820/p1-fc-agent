@@ -41,7 +41,7 @@ class PopulationQuery(CityForm):
 class CalcQuery(BaseModel):
     """做一步四则运算。两个数要相加、相减、相乘、相除时都用它，不要自己心算"""
     model_config = ConfigDict(extra="forbid")         # 以前没有这行：模型多填的字段会被悄悄丢掉
-    expression: str = Field(min_length=1, description="一条算式，只含数字、空格和 + - * / ( )，例如：20-12")
+    expression: str = Field(min_length=1, description="一条算式，只含数字、小数点、空格和 + - * / ( )，例如：20-12")
 
     @field_validator("expression")
     @classmethod

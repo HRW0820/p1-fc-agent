@@ -8,8 +8,12 @@ from p1_fc_agent.structured import ParseError
 from p1_fc_agent.tools import CalcQuery, WeatherQuery, format_validation_error, calculate
 
 def tool_spec(model) -> dict:
-    """一张表格变成 API 认的说明书：叫什么、收哪些参数（JSON Schema 由 Pydantic 现生成）"""
+    """一张表格变成 API 认的说明书：叫什么、收哪些参数（JSON Schema 由 Pydantic 现生成，再删掉模型用不上的部分）"""
     schema = model.model_json_schema()
+    schema.pop("title", None)                 # "WeatherQuery" 这种标题模型用不上：名字已经在 name 里
+    schema.pop("description", None)           # 工具描述只在 function.description 里递一遍，不递两遍
+    for field in schema.get("properties", {}).values():
+        field.pop("title", None)              # 每个参数的标题（"City"、"Unit"）也用不上：参数名就是键
     return {"type": "function", "function": {"name": model.__name__, "description": model.__doc__ or "",
                                              "parameters": schema}}
 

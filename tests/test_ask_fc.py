@@ -112,8 +112,9 @@ def test_ask_tools_are_the_three_forms():
 # ---------- 每条流一本账 ----------
 
 def test_done_carries_the_bill():
-    """done 不再是空壳：带 calls、token、花了多少元"""
-    done = parse_events(drain(api.ask_stream(QUESTION, brain=two_rounds())))[-1]
+    """done 不再是空壳：带 calls、token、花了多少元。价目表写死成空闲价：分时计价见 test_polish.py"""
+    ledger = budget.Budget(price=llm.PRICE)
+    done = parse_events(drain(api.ask_stream(QUESTION, brain=two_rounds(), budget=ledger)))[-1]
     assert done["type"] == "done"
     assert done["bill"] == {"calls": 2, "prompt_tokens": 2000, "completion_tokens": 100,
                             "spent": round(budget.llm.cost(USAGE) * 2, 6)}

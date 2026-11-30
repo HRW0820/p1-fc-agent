@@ -218,7 +218,9 @@ def test_ask_stream_is_progressive(client, monkeypatch):
 def test_ask_fuse_still_ends_with_done():
     """保险丝烧了（模型一直递卡）：流里最后是一条 [强制终止] 的 final，后面必须有 done 收尾"""
     from p1_fc_agent.app import ask_stream     # W4-S4 以前出生的，放函数里 import 和以前保持一致
+    from p1_fc_agent import budget, llm
 
-    events = parse_events("".join(drain(ask_stream(QUESTION, brain=replay))))
+    ledger = budget.Budget(price=llm.PRICE)    # W4-S5：/ask 会按进门时刻取价目表；这条只管保险丝，价目表写死成空闲价
+    events = parse_events("".join(drain(ask_stream(QUESTION, brain=replay, budget=ledger))))
     assert [e["type"] for e in events] == ["step", "observation"] * 8 + ["final", "done"]
     assert events[-2]["text"].startswith("[强制终止]")

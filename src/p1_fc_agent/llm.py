@@ -1,13 +1,27 @@
 """裸调真模型的最小封装：读 key、发一段对话、算钱。真发网络请求的只有 post 一个函数"""
 import os
-
+import time
+from datetime import datetime, timedelta, timezone
 from dotenv import load_dotenv
 from openai import AsyncOpenAI
 
 MODEL = "deepseek-flash"
 BASE_URL = "https://api.deepseek.com"
 PRICE = {"hit": 0.02, "miss": 1.0, "out": 4.0}     # 空闲时段单价，元 / 百万 token；高峰时段（工作日 9-12 点、14-18 点）翻倍
+PRICE_PEAK = {name: 2 * price for name, price in PRICE.items()}     # 高峰时段单价：空闲的两倍
+BEIJING = timezone(timedelta(hours=8))         # DeepSeek 按北京时间分峰谷：换一台机器、换一个时区，账要算得一样
 
+
+def is_peak(now: float | None = None) -> bool:
+    """这一刻是不是高峰：北京时间周一到周五 9–12 点、14–18 点。周末全天是空闲价；法定节假日没算（见 README）"""
+    moment = datetime.fromtimestamp(time.time() if now is None else now, BEIJING)   # 不传钟就看现在
+    clock = moment.hour * 60 + moment.minute                                      # 一天换成「第几分钟」：比时段只剩一种比法
+    return moment.weekday() < 5 and (9 * 60 <= clock < 12 * 60 or 14 * 60 <= clock < 18 * 60)
+
+
+def price_at(now: float | None = None) -> dict:
+    """这一刻该用哪份价目表"""
+    return PRICE_PEAK if is_peak(now) else PRICE
 
 def load_api_key(env_file: str = ".env") -> str:
     """读 DEEPSEEK_API_KEY。env_file 默认是当前目录的 .env：所以命令都要在仓库根目录运行"""
