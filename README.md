@@ -52,7 +52,7 @@ p1-fc-agent/
 │   ├── structured.py   # 结构化输出：让模型按一张表格回答
 │   ├── react_loop.py   # 文本协议的旧版循环（W3 对照实验用，/ask 已不用它）
 │   └── *_demo.py 等     # W1 的 asyncio / 海关 / 韧性演示，学习期留下的
-├── experiments/        # W1 并发实验、W3「文本协议 vs Function Calling」对照实验（脚本 + 结果）
+├── experiments/        # W1 并发实验、W3「文本协议 vs Function Calling」对照实验（脚本 + 结果）、M1 验收脚本
 ├── tests/              # pytest 规格，188 条，没有一条花过钱
 ├── pitfalls.md         # 踩坑日志（面试弹药库）
 └── uv.lock
@@ -130,6 +130,7 @@ curl -N -X POST http://127.0.0.1:8000/ask -H "X-API-Key: dev-key" -H "Content-Ty
 - `sse.py`、`structured.py`：SSE 打包；让模型按表格回答（`ask_json` + `parse`）。
 - `react_loop.py` 和 `*_demo.py`：学习期留下的。`react_loop` 是文本协议的旧循环，W3 的对照实验拿它和 `fc_loop` 比；几个 `*_demo.py` 是 W1 的 asyncio 演示。`/ask` 已经不用它们，留着是为了对照。
 - `experiments/`：`w1_experiments.py` 是 W1 的并发实验；`w3_compare.py` 是 W3 的对照实验脚本（同一个问题分别跑文本协议和 Function Calling，各跑 10 遍，比 `temperature=0` 和 `0.7`），结果在同目录的 `w3_compare_results*.json` 里。
+- `experiments/m1_acceptance.py`：M1 验收脚本。对照 P1 验收清单里机器查得到的三项——测试全绿、`/ask` 有 3 个工具 / 流式 / 并行 / 成本上限、`pitfalls.md` 条数、提交次数——每项印一行 ✓ 或 ✗。不花钱，在仓库根目录跑 `uv run python experiments/m1_acceptance.py`。
 
 ## 已知局限
 
